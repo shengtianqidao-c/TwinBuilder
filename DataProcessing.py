@@ -25,6 +25,18 @@ def process_csv_files(source_dir, target_dir):
         return int(match.group()) if match else 0
     scenario_folders.sort(key=sort_key)
     
+    # 首先收集所有文件的初始条件
+    all_files = []
+    for scenario_folder in scenario_folders:
+        scenario_path = os.path.join(source_dir, scenario_folder)
+        for file_name in os.listdir(scenario_path):
+            if file_name.endswith('.csv'):
+                file_path = os.path.join(scenario_path, file_name)
+                all_files.append((scenario_folder, file_name, file_path))
+    
+    # 确定统一的初始条件
+    common_initial_condition = determine_common_initial_condition(all_files)
+    
     # 处理每个场景文件夹
     for scenario_folder in scenario_folders:
         scenario_path = os.path.join(source_dir, scenario_folder)
@@ -45,6 +57,10 @@ def process_csv_files(source_dir, target_dir):
                 # 处理CSV内容
                 processed_content = process_csv_content(content)
                 
+                # 确保初始条件一致
+                if common_initial_condition:
+                    processed_content = ensure_consistent_initial_condition(processed_content, common_initial_condition)
+                
                 # 写入处理后的文件
                 with open(target_file_path, 'w', encoding='utf-8') as f:
                     f.write(processed_content)
@@ -56,6 +72,92 @@ def process_csv_files(source_dir, target_dir):
     
     print(f"\n所有文件处理完成！")
     print(f"处理后的文件保存在: {target_dir}")
+
+def determine_common_initial_condition(all_files):
+    """
+    确定所有文件的统一初始条件
+    """
+    initial_conditions = []
+    
+    for scenario_folder, file_name, file_path in all_files:
+        try:
+            with open(file_path, 'r', encoding='utf-8') as f:
+                content = f.read()
+            
+            lines = content.strip().split('\n')
+            if len(lines) < 2:
+                continue
+            
+            # 修复标题行和第一数据行
+            header_line = fix_header_line(lines[0])
+            first_data_line = fix_data_format(lines[1])
+            
+            if first_data_line:
+                # 查找时间列
+                headers = header_line.split(',')
+                time_col_index = -1
+                for i, header in enumerate(headers):
+                    if 'Time' in header.strip():
+                        time_col_index = i
+                        break
+                
+                if time_col_index != -1:
+                    items = first_data_line.split(',')
+                    if len(items) > time_col_index:
+                        time_str = items[time_col_index].strip()
+                        try:
+                            time_val = float(time_str)
+                            initial_conditions.append(time_val)
+                        except ValueError:
+                            pass
+        except Exception:
+            pass
+    
+    if initial_conditions:
+        # 使用最常见的初始时间值
+        from collections import Counter
+        counter = Counter(initial_conditions)
+        common_time = counter.most_common(1)[0][0]
+        return common_time
+    return None
+
+def ensure_consistent_initial_condition(content, common_initial_time):
+    """
+    确保文件使用统一的初始条件
+    """
+    lines = content.strip().split('\n')
+    if len(lines) < 2:
+        return content
+    
+    header_line = lines[0]
+    data_lines = lines[1:]
+    
+    # 查找时间列
+    headers = header_line.split(',')
+    time_col_index = -1
+    for i, header in enumerate(headers):
+        if 'Time' in header.strip():
+            time_col_index = i
+            break
+    
+    if time_col_index == -1:
+        return content
+    
+    # 处理数据行，确保初始时间一致
+    processed_lines = []
+    for line in data_lines:
+        items = line.split(',')
+        if len(items) > time_col_index:
+            time_str = items[time_col_index].strip()
+            try:
+                time_val = float(time_str)
+                # 只保留时间大于等于公共初始时间的数据
+                if time_val >= common_initial_time:
+                    processed_lines.append(line)
+            except ValueError:
+                pass
+    
+    return '\n'.join([header_line] + processed_lines)
 
 def process_csv_content(content):
     """
